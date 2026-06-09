@@ -30,7 +30,7 @@
 <body>
 
 <h1>CORS / OAuth Spike</h1>
-<div class="sub">Three escalating tests to prove the HTML → MSAL → OAuth-protected flow path works.</div>
+<div class="sub">Three escalating tests to prove the HTML &rarr; MSAL &rarr; OAuth-protected flow path works.</div>
 
 <div class="config" id="configWarn" style="display:none;">
   <strong>Configuration not set.</strong> Edit the <code>CONFIG</code> block at the top of the file and fill in your tenant ID, client ID, redirect URI, and flow URL.
@@ -49,23 +49,25 @@
 <div id="log"></div>
 
 <script>
-// ─────────────────────────────────────────────────────────
-// CONFIG — edit these four values then save and upload
-// ─────────────────────────────────────────────────────────
+// =========================================================
+// CONFIG - all four values pre-filled for the spike
+// =========================================================
 const CONFIG = {
   TENANT_ID:    "a043bfcb-213f-4b14-8ffa-4a8e6cf7d1c4",
   CLIENT_ID:    "7fa65e14-c68e-49dd-a7dd-3fc185890202",
   REDIRECT_URI: "https://spp-richard.github.io/spp-leadgen-spike/",
-  FLOW_URL:     "FLOW_URL: "https://defaulta043bfcb213f4b148ffa4a8e6cf7d1.c4.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/ebd0e114ad1b49eaa21d0f631987a0bf/triggers/manual/paths/invoke?api-version=1""
+  FLOW_URL:     "https://defaulta043bfcb213f4b148ffa4a8e6cf7d1.c4.environment.api.powerplatform.com:443/powerautomate/automations/direct/workflows/ebd0e114ad1b49eaa21d0f631987a0bf/triggers/manual/paths/invoke?api-version=1"
 };
 
 // Scope to request for Power Automate Flow service.
-// If Test 3 returns 401, inspect Test 2's `aud` claim and adjust this scope.
+// Note: this URL is the new powerplatform.com endpoint, so the audience
+// might be different from the old service.flow.microsoft.com value.
+// Test 2 will reveal the actual aud claim; we'll adjust if needed.
 const FLOW_SCOPE = "https://service.flow.microsoft.com/.default";
 
-// ─────────────────────────────────────────────────────────
+// =========================================================
 // State
-// ─────────────────────────────────────────────────────────
+// =========================================================
 let msalInstance = null;
 let currentAccount = null;
 let flowToken = null;
@@ -74,19 +76,20 @@ const logEl   = document.getElementById('log');
 const userEl  = document.getElementById('user');
 const cfgWarn = document.getElementById('configWarn');
 
-function log(msg, level = 'info') {
+function log(msg, level) {
+  level = level || 'info';
   const time = new Date().toLocaleTimeString();
   const line = document.createElement('div');
   line.className = 'log-line';
-  line.innerHTML = `<span class="log-time">[${time}]</span> <span class="log-${level}">${msg}</span>`;
+  line.innerHTML = '<span class="log-time">[' + time + ']</span> <span class="log-' + level + '">' + msg + '</span>';
   logEl.appendChild(line);
   logEl.scrollTop = logEl.scrollHeight;
-  console.log(`[${level}] ${msg}`);
+  console.log('[' + level + '] ' + msg);
 }
 
 function setUser(account) {
   if (account) {
-    userEl.innerHTML = `Signed in as <strong>${account.name}</strong> (${account.username})`;
+    userEl.innerHTML = 'Signed in as <strong>' + account.name + '</strong> (' + account.username + ')';
     document.getElementById('btnGetToken').disabled = false;
     document.getElementById('btnSignOut').disabled = false;
     document.getElementById('btnSignIn').disabled = true;
@@ -102,31 +105,39 @@ function setUser(account) {
 function parseJwt(token) {
   try {
     const base64 = token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
-    return JSON.parse(decodeURIComponent(atob(base64).split('').map(c => '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2)).join('')));
+    return JSON.parse(decodeURIComponent(atob(base64).split('').map(function(c) {
+      return '%' + ('00' + c.charCodeAt(0).toString(16)).slice(-2);
+    }).join('')));
   } catch (e) { return null; }
 }
 
-// ─────────────────────────────────────────────────────────
+// =========================================================
 // Init
-// ─────────────────────────────────────────────────────────
+// =========================================================
 function checkConfig() {
-  const unset = Object.entries(CONFIG).filter(([k, v]) => v.startsWith('PASTE_'));
+  const unset = Object.entries(CONFIG).filter(function(entry) {
+    return entry[1].indexOf('PASTE_') === 0;
+  });
   if (unset.length > 0) {
     cfgWarn.style.display = 'block';
-    log(`CONFIG not set: missing ${unset.map(([k]) => k).join(', ')}`, 'err');
+    log('CONFIG not set: missing ' + unset.map(function(e) { return e[0]; }).join(', '), 'err');
     return false;
   }
   return true;
 }
 
 async function init() {
-  log('Page loaded.', 'info');
+  log('Page loaded. Build: ' + new Date().toISOString(), 'info');
+  log('TENANT_ID: ' + CONFIG.TENANT_ID, 'info');
+  log('CLIENT_ID: ' + CONFIG.CLIENT_ID, 'info');
+  log('FLOW_URL host: ' + new URL(CONFIG.FLOW_URL).host, 'info');
+
   if (!checkConfig()) return;
 
   msalInstance = new msal.PublicClientApplication({
     auth: {
       clientId: CONFIG.CLIENT_ID,
-      authority: `https://login.microsoftonline.com/${CONFIG.TENANT_ID}`,
+      authority: 'https://login.microsoftonline.com/' + CONFIG.TENANT_ID,
       redirectUri: CONFIG.REDIRECT_URI
     },
     cache: {
@@ -136,39 +147,38 @@ async function init() {
 
   log('MSAL initialised.', 'ok');
 
-  // Restore session if user is already signed in
   const accounts = msalInstance.getAllAccounts();
   if (accounts.length > 0) {
     currentAccount = accounts[0];
     setUser(currentAccount);
-    log(`Restored session for ${currentAccount.username}`, 'ok');
+    log('Restored session for ' + currentAccount.username, 'ok');
   }
 }
 
-// ─────────────────────────────────────────────────────────
+// =========================================================
 // Test 1: Sign in
-// ─────────────────────────────────────────────────────────
-document.getElementById('btnSignIn').addEventListener('click', async () => {
+// =========================================================
+document.getElementById('btnSignIn').addEventListener('click', async function() {
   if (!checkConfig()) return;
   try {
     log('Starting sign-in popup...', 'info');
     const resp = await msalInstance.loginPopup({ scopes: ['User.Read'] });
     currentAccount = resp.account;
     setUser(currentAccount);
-    log(`Signed in: ${resp.account.name} (${resp.account.username})`, 'ok');
-    log(`Tenant: ${resp.account.tenantId}`, 'info');
+    log('Signed in: ' + resp.account.name + ' (' + resp.account.username + ')', 'ok');
+    log('Tenant: ' + resp.account.tenantId, 'info');
   } catch (e) {
-    log(`Sign-in failed: ${e.message}`, 'err');
+    log('Sign-in failed: ' + e.message, 'err');
     console.error(e);
   }
 });
 
-// ─────────────────────────────────────────────────────────
+// =========================================================
 // Test 2: Get Flow token + inspect audience claim
-// ─────────────────────────────────────────────────────────
-document.getElementById('btnGetToken').addEventListener('click', async () => {
+// =========================================================
+document.getElementById('btnGetToken').addEventListener('click', async function() {
   try {
-    log(`Requesting token for scope: ${FLOW_SCOPE}`, 'info');
+    log('Requesting token for scope: ' + FLOW_SCOPE, 'info');
     let resp;
     try {
       resp = await msalInstance.acquireTokenSilent({
@@ -176,40 +186,40 @@ document.getElementById('btnGetToken').addEventListener('click', async () => {
         scopes: [FLOW_SCOPE]
       });
     } catch (silentErr) {
-      log(`Silent failed (${silentErr.errorCode || 'unknown'}), trying interactive...`, 'warn');
+      log('Silent failed (' + (silentErr.errorCode || 'unknown') + '), trying interactive...', 'warn');
       resp = await msalInstance.acquireTokenPopup({
         account: currentAccount,
         scopes: [FLOW_SCOPE]
       });
     }
     flowToken = resp.accessToken;
-    log(`Token acquired: ${flowToken.substring(0, 50)}...`, 'ok');
+    log('Token acquired: ' + flowToken.substring(0, 50) + '...', 'ok');
 
     const claims = parseJwt(flowToken);
     if (claims) {
-      log(`Token aud: ${claims.aud}`, 'info');
-      log(`Token scp: ${claims.scp || claims.roles || '(none)'}`, 'info');
-      log(`Token exp: ${new Date(claims.exp * 1000).toLocaleString()}`, 'info');
-      log(`Token upn: ${claims.upn || claims.preferred_username || '(none)'}`, 'info');
+      log('Token aud: ' + claims.aud, 'info');
+      log('Token scp: ' + (claims.scp || claims.roles || '(none)'), 'info');
+      log('Token exp: ' + new Date(claims.exp * 1000).toLocaleString(), 'info');
+      log('Token upn: ' + (claims.upn || claims.preferred_username || '(none)'), 'info');
     }
 
     document.getElementById('btnCallFlow').disabled = false;
   } catch (e) {
-    log(`Token acquisition failed: ${e.message}`, 'err');
-    if (e.errorMessage) log(`Error detail: ${e.errorMessage}`, 'err');
+    log('Token acquisition failed: ' + e.message, 'err');
+    if (e.errorMessage) log('Error detail: ' + e.errorMessage, 'err');
     console.error(e);
   }
 });
 
-// ─────────────────────────────────────────────────────────
+// =========================================================
 // Test 3: Real flow call
-// ─────────────────────────────────────────────────────────
-document.getElementById('btnCallFlow').addEventListener('click', async () => {
+// =========================================================
+document.getElementById('btnCallFlow').addEventListener('click', async function() {
   if (!flowToken) {
     log('No token. Run Test 2 first.', 'err');
     return;
   }
-  log(`POSTing to: ${CONFIG.FLOW_URL.substring(0, 80)}...`, 'info');
+  log('POSTing to: ' + CONFIG.FLOW_URL.substring(0, 80) + '...', 'info');
 
   const body = {
     text:   'TEST_INDUSTRY',
@@ -227,41 +237,39 @@ document.getElementById('btnCallFlow').addEventListener('click', async () => {
     const res = await fetch(CONFIG.FLOW_URL, {
       method: 'POST',
       headers: {
-        'Authorization': `Bearer ${flowToken}`,
+        'Authorization': 'Bearer ' + flowToken,
         'Content-Type': 'application/json'
       },
       body: JSON.stringify(body)
     });
 
     const elapsed = ((performance.now() - startedAt) / 1000).toFixed(1);
-    log(`Response received in ${elapsed}s — status ${res.status} ${res.statusText}`, res.ok ? 'ok' : 'err');
-
-    // CORS-revealing headers (only those exposed will show)
-    log(`Response content-type: ${res.headers.get('content-type') || '(none)'}`, 'info');
+    log('Response received in ' + elapsed + 's - status ' + res.status + ' ' + res.statusText, res.ok ? 'ok' : 'err');
+    log('Response content-type: ' + (res.headers.get('content-type') || '(none)'), 'info');
 
     const text = await res.text();
-    log(`Response body (first 500 chars): ${text.substring(0, 500)}`, res.ok ? 'ok' : 'err');
+    log('Response body (first 500 chars): ' + text.substring(0, 500), res.ok ? 'ok' : 'err');
 
     if (res.ok) {
-      log('✓ SUCCESS — CORS + OAuth path proven. Architecture is unblocked.', 'ok');
+      log('SUCCESS - CORS + OAuth path proven. Architecture is unblocked.', 'ok');
     } else if (res.status === 401 || res.status === 403) {
-      log('✗ Auth failed. Check the token aud claim from Test 2 — scope likely needs adjustment.', 'err');
+      log('Auth failed. Check the token aud claim from Test 2 - scope likely needs adjustment.', 'err');
     } else {
-      log(`✗ Non-2xx response. Check flow run history at make.powerautomate.com.`, 'err');
+      log('Non-2xx response. Check flow run history at make.powerautomate.com.', 'err');
     }
   } catch (e) {
-    log(`Fetch threw: ${e.message}`, 'err');
-    if (e.message.includes('CORS') || e.message.includes('Failed to fetch')) {
-      log('✗ Likely CORS block. Browser refused the response. Check flow Response action has the three Access-Control-Allow-* headers, and consider adding the OPTIONS preflight pattern from the runbook.', 'err');
+    log('Fetch threw: ' + e.message, 'err');
+    if (e.message.indexOf('CORS') >= 0 || e.message.indexOf('Failed to fetch') >= 0) {
+      log('Likely CORS block. Browser refused the response. Check flow Response action has the three Access-Control-Allow-* headers, and consider adding the OPTIONS preflight pattern from the runbook.', 'err');
     }
     console.error(e);
   }
 });
 
-// ─────────────────────────────────────────────────────────
+// =========================================================
 // Sign out + clear log
-// ─────────────────────────────────────────────────────────
-document.getElementById('btnSignOut').addEventListener('click', async () => {
+// =========================================================
+document.getElementById('btnSignOut').addEventListener('click', async function() {
   await msalInstance.logoutPopup({ account: currentAccount });
   currentAccount = null;
   flowToken = null;
@@ -269,7 +277,7 @@ document.getElementById('btnSignOut').addEventListener('click', async () => {
   log('Signed out.', 'info');
 });
 
-document.getElementById('btnClearLog').addEventListener('click', () => {
+document.getElementById('btnClearLog').addEventListener('click', function() {
   logEl.innerHTML = '';
 });
 
